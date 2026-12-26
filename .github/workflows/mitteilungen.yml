@@ -1,0 +1,45 @@
+# Verschickt die Mitteilungen der Kegelkasse – stündlich (GitHub kann sich dabei etwas verspäten).
+# Braucht den geheimen Wert FIREBASE_SERVICE_ACCOUNT (Einstellungen → Secrets and variables → Actions).
+name: Mitteilungen
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Nur eine Test-Mitteilung an alle eingeschalteten Geräte schicken"
+        type: boolean
+        default: false
+permissions:
+  contents: write        # nur für den kleinen Eintrag unten, der den Zeitplan wach hält
+concurrency:             # nie zwei Läufe gleichzeitig – sonst käme eine Mitteilung doppelt
+  group: mitteilungen
+  cancel-in-progress: false
+jobs:
+  senden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund firebase-admin@13
+      - run: node push/senden.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          TEST: ${{ github.event.inputs.test == 'true' && '1' || '0' }}
+      # GitHub schaltet Zeitpläne ab, wenn sich 60 Tage nichts am Projekt ändert. Nach 40 ruhigen Tagen gibt es deshalb einen kleinen Eintrag.
+      - name: Zeitplan wach halten
+        if: always()
+        run: |
+          tage=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "Letzte Änderung vor $tage Tagen"
+          if [ "$tage" -ge 40 ]; then
+            date -u +"%Y-%m-%d" > push/zuletzt-wach.txt
+            git config user.name "Kegelkasse"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add push/zuletzt-wach.txt
+            git commit -m "Zeitplan wach halten"
+            git push
+          fi
